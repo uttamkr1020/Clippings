@@ -70,13 +70,16 @@ def get_source(con, sid):
 
 # ---------- ingest ----------
 def cmd_add(a):
-    out = run(yt_dlp_cmd("-J", "--no-playlist", "--", a.url), capture_output=True,
+    out = run(yt_dlp_cmd("-J", "--no-playlist", "--no-warnings", "--", a.url), capture_output=True,
               encoding="utf-8").stdout
     m = json.loads(out)
     key = f"{m['extractor_key']}:{m['id']}"
     kind = "live" if m.get("is_live") else "vod"
     with db() as con:
-        con.execute("INSERT OR IGNORE INTO sources(key,url,title,kind,duration) VALUES(?,?,?,?,?)",
+        # Re-adding a URL refreshes title/duration/kind instead of silently ignoring it.
+        con.execute("INSERT INTO sources(key,url,title,kind,duration) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET url=excluded.url, title=excluded.title, "
+                    "kind=excluded.kind, duration=excluded.duration",
                     (key, a.url, m.get("title"), kind, m.get("duration")))
         row = con.execute("SELECT * FROM sources WHERE key=?", (key,)).fetchone()
     print(f"source {row['id']}  {row['kind']}  {row['title']}")
@@ -150,17 +153,29 @@ def subs_cmd(d, url):
     return yt_dlp_cmd(*args)
 
 
+def pick_sub_file(found):
+    """Prefer original-language captions over translated tracks."""
+    originals = [p for p in found if "-orig." in p.name]
+    return (originals or found)[0]
+
+
 def cmd_subs(a):
     with db() as con:
         src = get_source(con, a.source)
     d = src_dir(a.source)
     for old in d.glob("subs*.json3"):
         old.unlink()
-    run(subs_cmd(d, src["url"]))
+    try:
+        run(subs_cmd(d, src["url"]))
+    except subprocess.CalledProcessError:
+        sys.exit("Subtitle download failed (often HTTP 429 rate limiting). Retry later, "
+                 f"or run: python clipper.py transcribe {a.source}")
     found = sorted(d.glob("subs*.json3"))
     if not found:
-        sys.exit("No subtitles. Download audio and use 'transcribe' instead.")
-    save_transcript(a.source, group(parse_json3(found[0])))
+        sys.exit(f"No subtitles. Run 'python clipper.py transcribe {a.source}' to use whisper.cpp.")
+    chosen = pick_sub_file(found)
+    print(f"Using {chosen.name}")
+    save_transcript(a.source, group(parse_json3(chosen)))
 
 
 def parse_srt(text):
@@ -180,22 +195,40 @@ def parse_srt(text):
     return out
 
 
+def whisper_args():
+    """whisper.cpp decode flags; beam=1 is greedy and much faster on 4 CPU cores."""
+    args = ["-t", str(CFG["threads"]), "-ml", "28", "-sow", "-osrt"]
+    beam = int(CFG.get("whisper_beam", 0))
+    if beam > 0:
+        args += ["-bs", str(beam), "-bo", str(beam)]
+    return args
+
+
 def cmd_transcribe(a):
-    """whisper.cpp on one local file (for example a finished live segment)."""
+    """whisper.cpp on local media, or on a URL source (downloads audio once)."""
     if not (CFG["whisper_exe"] and CFG["whisper_model"]):
         sys.exit("Set whisper_exe and whisper_model in config.json")
     if not Path(CFG["whisper_exe"]).is_file() or not Path(CFG["whisper_model"]).is_file():
         sys.exit("whisper_exe or whisper_model file not found; check config.json")
     with db() as con:
         media = get_source(con, a.source)["url"]
-    if not Path(media).is_file():
-        sys.exit("transcribe works on sources created with add-file")
     d = src_dir(a.source)
     wav, base = d / "audio.wav", d / "whisper"
     with heavy_lock():
-        run(["ffmpeg", "-y", "-v", "error", "-i", media, "-vn", "-ac", "1", "-ar", "16000", wav])
-        run([CFG["whisper_exe"], "-m", CFG["whisper_model"], "-f", wav, "-l", CFG["sub_lang"],
-             "-t", CFG["threads"], "-ml", "28", "-sow", "-osrt", "-of", base])
+        if wav.is_file() and wav.stat().st_size > 1000:
+            print(f"Reusing {wav.name}")
+        else:
+            if Path(media).is_file():
+                src_media = Path(media)
+            else:
+                src_media = d / "audio.m4a"
+                if not (src_media.is_file() and src_media.stat().st_size > 1000):
+                    run(yt_dlp_cmd(*download_args(), "-f", "ba/b", "--force-overwrites",
+                                   "-o", src_media, "--", media))
+            run(["ffmpeg", "-y", "-v", "error", "-i", src_media, "-vn", "-ac", "1", "-ar", "16000", wav])
+        lang = getattr(a, "lang", None) or CFG.get("whisper_lang") or CFG.get("sub_lang") or "auto"
+        run([CFG["whisper_exe"], "-m", CFG["whisper_model"], "-f", wav,
+             "-l", lang, *whisper_args(), "-of", base])
     save_transcript(a.source, parse_srt(Path(f"{base}.srt").read_text(encoding="utf-8")))
     wav.unlink(missing_ok=True)
 
@@ -298,15 +331,43 @@ def set_clip(cid, **kw):
         con.execute(f"UPDATE clips SET {cols}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*kw.values(), cid))
 
 
+def download_args():
+    """Shared yt-dlp download tuning: parallel fragments and retries."""
+    f = CFG.get("fetch", {})
+    n = max(1, int(f.get("concurrent_fragments", 4)))
+    r = max(1, int(f.get("retries", 5)))
+    return ["--no-playlist", "--concurrent-fragments", str(n),
+            "--retries", str(r), "--fragment-retries", str(r)]
+
+
+def video_format(h):
+    """Prefer H.264/AVC1 so the weak GPU/CPU decodes the section cheaply."""
+    base = f"bv*[height<={h}]"
+    if CFG.get("fetch", {}).get("prefer_avc", True):
+        return f"{base}[vcodec^=avc1]+ba/{base}+ba/b[height<={h}]"
+    return f"{base}+ba/b[height<={h}]"
+
+
+def cut_encode_args():
+    """Intermediate encode for section cuts: fast, quality kept for the final render."""
+    f = CFG.get("fetch", {})
+    crf = str(f.get("crf", 16))
+    if CFG.get("encoder") == "h264_nvenc" or (CFG.get("encoder", "auto") == "auto" and has_nvenc()):
+        return (f"-c:v h264_nvenc -preset {CFG.get('nvenc_preset', 'p4')} "
+                f"-rc vbr -cq {crf} -c:a aac")
+    return f"-c:v libx264 -preset {f.get('preset', 'ultrafast')} -crf {crf} -c:a aac"
+
+
 def fetch(c, src):
     d = src_dir(src["id"])
     start = max(0.0, c["start_s"] - CFG["pad_s"])
     out = d / f"raw{c['id']}.mp4"
     h = CFG["max_height"]
-    run(yt_dlp_cmd("--no-playlist", "-f", f"bv*[height<={h}]+ba/b[height<={h}]",
+    print(f"clip {c['id']}: fetching {start:.0f}-{c['end_s'] + CFG['pad_s']:.0f}s")
+    run(yt_dlp_cmd(*download_args(), "-f", video_format(h),
                    "--download-sections", f"*{start:.2f}-{c['end_s'] + CFG['pad_s']:.2f}",
                    "--force-keyframes-at-cuts",
-                   "--downloader-args", "ffmpeg_o:-c:v libx264 -preset veryfast -crf 18 -c:a aac",
+                   "--downloader-args", f"ffmpeg_o:{cut_encode_args()}",
                    "--merge-output-format", "mp4", "--force-overwrites", "-o", out, "--", src["url"]))
     return out, c["start_s"] - start  # file, offset of the clip inside it
 
@@ -379,8 +440,12 @@ def video_encode_args():
             "-pix_fmt", "yuv420p", "-threads", str(CFG["threads"])]
 
 
+_framing_disabled = False
+
+
 def plan_framing(raw, offset, c, ass_name, mode=None, webcam=None, sync_offset=None):
     """Build a content-aware FFmpeg composition plan via framing.py (keeps clipper.py stdlib-only)."""
+    global _framing_disabled
     eff_cfg = json.loads(json.dumps(CFG))
     if mode:
         eff_cfg["content_mode"] = mode
@@ -391,19 +456,29 @@ def plan_framing(raw, offset, c, ass_name, mode=None, webcam=None, sync_offset=N
         gcfg["sync_offset_s"] = sync_offset
     eff_cfg["gaming"] = gcfg
 
+    static = {"filter_complex": video_filter(ass_name), "extra_inputs": [], "notes": []}
     eff_mode = str(eff_cfg.get("content_mode", "standard")).lower()
     helper = ROOT / "framing.py"
-    if eff_mode == "static" or not helper.is_file():
-        return {"filter_complex": video_filter(ass_name), "extra_inputs": [], "notes": []}
+    if eff_mode == "static" or not helper.is_file() or _framing_disabled:
+        return static
 
     d = src_dir(c["source_id"])
     plan_path = d / f"plan_{c['id']}.json"
     dur = max(0.1, float(c["end_s"] - c["start_s"]))
-    run([sys.executable, str(helper),
-         "--input", Path(raw).resolve(), "--offset", f"{offset:.3f}",
-         "--duration", f"{dur:.3f}", "--out-dir", d, "--clip-id", str(c["id"]),
-         "--ass", ass_name, "--config", json.dumps(eff_cfg), "--plan-out", plan_path])
-    return json.loads(plan_path.read_text(encoding="utf-8"))
+    try:
+        run([sys.executable, str(helper),
+             "--input", Path(raw).resolve(), "--offset", f"{offset:.3f}",
+             "--duration", f"{dur:.3f}", "--out-dir", d, "--clip-id", str(c["id"]),
+             "--ass", ass_name, "--config", json.dumps(eff_cfg), "--plan-out", plan_path],
+            capture_output=True, text=True)
+        return json.loads(plan_path.read_text(encoding="utf-8"))
+    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as ex:
+        # Missing cv2/numpy, a broken model download, or a bad plan must not kill the render.
+        _framing_disabled = True
+        detail = (getattr(ex, "stderr", "") or str(ex)).strip().splitlines()
+        print(f"clip {c['id']}: framing.py unavailable ({detail[-1] if detail else ex}); "
+              "falling back to static crop.", file=sys.stderr)
+        return static
 
 
 def render(raw, offset, c, lines, mode=None, webcam=None, sync_offset=None):
@@ -455,6 +530,10 @@ def cmd_render(a):
                     sys.exit("Low disk space, stopping.")
                 if Path(src["url"]).is_file():
                     raw, off = Path(src["url"]), c["start_s"]
+                elif c["raw_path"] and Path(c["raw_path"]).is_file() and Path(c["raw_path"]).stat().st_size > 0:
+                    raw = Path(c["raw_path"])
+                    off = c["start_s"] - max(0.0, c["start_s"] - CFG["pad_s"])
+                    print(f"clip {c['id']}: reusing {raw.name}")
                 elif src["kind"] == "live":
                     raise RuntimeError("live source: register a finished segment with add-file")
                 else:
@@ -569,6 +648,7 @@ def main():
     cmd("add-file", cmd_add_file).add_argument("path")
     cmd("subs", cmd_subs).add_argument("source", type=int)
     p = cmd("transcribe", cmd_transcribe); p.add_argument("source", type=int)
+    p.add_argument("--lang", help="whisper language override, e.g. hi or en (default: config whisper_lang)")
     p = cmd("pick", cmd_pick); p.add_argument("source", type=int)
     p.add_argument("--api", action="store_true"); p.add_argument("--load")
     p = cmd("render", cmd_render); p.add_argument("--clip", type=int)

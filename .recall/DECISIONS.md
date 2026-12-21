@@ -15,3 +15,11 @@
 - **Stdlib isolation preserved:** `clipper/clipper.py` remains strictly stdlib-only and delegates composition planning to `clipper/framing.py` via subprocess.
 - **Zero new heavyweight packages:** `framing.py` uses already-installed `opencv-python` (`5.0.0`, `cv2.FaceDetectorYN` with 228 KB YuNet ONNX model) + `numpy` (`2.4.6`).
 - **Shared tracking + three strategies:** `standard` (dynamic face-aware crop), `podcast` (stacked 2-speaker with spatial track merging, split-seam clamping, and single-speaker fallback), and `gaming` (gameplay + face-aware PiP for embedded or separate webcams with audio-envelope sync estimation).
+
+## 2026-12-08 — Machine Re-Baseline, Fetch & Framing Optimization
+- **Actual hardware re-verified:** Intel Core i3-9100F (4C/4T), 8 GB RAM, 512 GB SSD, NVIDIA GeForce GT 710 2 GB (driver 456.71, `has_nvenc() == False`). Earlier i5-10300H/GTX 1650 entries came from a different machine; docs now match reality.
+- **Toolchain:** Python 3.12.0, yt-dlp 2026.11.23, FFmpeg 9.1, Deno 2.9.8, whisper.cpp (`ggml-base.bin`). Installed `numpy 2.5.5` + `opencv-python-headless 5.1.0.95` for `framing.py`.
+- **Tuned for 4C/4T + no NVENC:** `threads: 4`; `framing.sample_fps: 2.0`; `framing.analysis_width: 480`; NVENC probe still selects `libx264` automatically.
+- **Fetch:** added `fetch.concurrent_fragments: 4`, `retries: 5`, H.264/AVC1 format preference, fast `libx264 -preset ultrafast -crf 16` intermediate cuts, and reuse of existing `raw<id>.mp4` on retry.
+- **Robustness:** `add` now upserts/refreshes metadata; `subs` reports HTTP 429 clearly; `transcribe` now supports URL sources (reuses `audio.wav` or downloads bestaudio once); `framing.py` failure degrades to static crop instead of failing the render.
+- **Tests:** `test_clipper.py` and `test_modes.py` both pass; fixed an environment-dependent cookie test.

@@ -1,7 +1,7 @@
 # 05 -- Automation & Scheduling Strategy
 
-## 1. Automation Philosophy on i5-10300H + 16 GB RAM + GTX 1650
-With **16 GB dual-channel RAM, a 512 GB Gen 3 NVMe SSD, and GTX 1650 NVENC**, rendering is GPU-accelerated (`h264_nvenc`) and disk/memory bottlenecks are greatly reduced. Automation still follows a **Semi-Automated Batch + Scheduled Publish** model behind `heavy.lock`:
+## 1. Automation Philosophy on i3-9100F + 8 GB RAM + GT 710
+With **8 GB RAM, a 512 GB SSD, and no usable NVENC on the GT 710**, rendering is CPU-bound (`libx264 -preset veryfast`), so automation strictly serializes heavy work and uses a fast intermediate cut encode. Automation follows a **Semi-Automated Batch + Scheduled Publish** model behind `heavy.lock`:
 - **Automated:** Metadata ingestion, subtitle extraction, chunked prompt generation, sequential `yt-dlp` section fetching, `FFmpeg` rendering, SHA-256 verification, and YouTube scheduled release (`publishAt`).
 - **Human-Gated:** Final clip approval (`approve`) and OpenShot overrides (`replace`), ensuring zero copyright strikes, broken crops, or low-quality shorts ever publish automatically.
 

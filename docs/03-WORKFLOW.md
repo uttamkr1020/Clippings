@@ -6,11 +6,13 @@ Use this workflow to leverage Antigravity IDE/CLI + Gemini Pro without extra API
 ```powershell
 cd clipper
 
-# 1. Register the video URL (fetches metadata only; prints source ID, e.g., 1)
+# 1. Register the video URL (fetches/refreshes metadata only; prints source ID, e.g., 1)
 python clipper.py add "https://www.youtube.com/watch?v=VIDEO_ID"
 
 # 2. Download & normalize captions into work/src1/transcript.json
+#    If YouTube returns HTTP 429 for captions, use whisper.cpp instead:
 python clipper.py subs 1
+# python clipper.py transcribe 1
 
 # 3. Generate prompt files (work/src1/prompt1.txt, prompt2.txt, ...)
 python clipper.py pick 1

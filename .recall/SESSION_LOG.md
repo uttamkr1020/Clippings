@@ -72,3 +72,10 @@
 - Added `clipper/framing.py` + `clipper/models/face_detection_yunet_2023mar.onnx` (228 KB) while keeping `clipper/clipper.py` stdlib-only.
 - Added `standard`, `podcast`, and `gaming` modes to `clipper/config.json` and `clipper.py render --mode/--webcam/--sync-offset`.
 - Validated visually on real clips (`clip 7` Standard, `clip 1` Podcast, `clip 11` Gaming) and verified via `test_clipper.py` and `test_modes.py`.
+
+### Machine Re-Baseline & Source 2 Run (`bU4K2cLI-IQ`) (2026-12-08)
+- Re-verified actual machine: Intel Core i3-9100F (4C/4T), 8 GB RAM, GeForce GT 710 2 GB (`has_nvenc() == False`). Restored `threads: 4`, added `fetch` tuning, `framing.analysis_width: 480`, and greedy `whisper_beam: 1`; docs corrected from the older i5-10300H/GTX 1650 baseline.
+- `subs 2` succeeded on retry (HTTP 429 cleared): `subs.en.json3` -> 3019 caption lines in `work/src2/transcript.json`. Whisper was not needed; its 60 s `hi`/`en` test decodes both sounded poor for Hinglish.
+- Generated `prompt1.txt`..`prompt3.txt`, saved `picks1.json` (1 pick), `picks2.json` (7 picks), `picks3.json` (0), and loaded 8 clips.
+- `render` completed all 8 in ~8 minutes: 720x1280 H.264/AAC, 29.7-54.0 s, burned-in captions/hooks. Framing used dynamic YuNet face tracking (`faces_tracked` 1-2, no static fallback); `blackdetect` found no black segments.
+- Outputs: `work/src2/clip1.mp4`..`clip8.mp4`. Awaiting human review; no `approve` / `upload.py` run.

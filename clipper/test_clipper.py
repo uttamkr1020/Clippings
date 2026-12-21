@@ -61,7 +61,7 @@ try:
         assert c.yt_dlp_cmd("--no-playlist", "URL") == ["yt-dlp", "--no-playlist", "URL"]
         c.CFG["cookies_from_browser"] = "edge"
         assert c.yt_dlp_cmd("--no-playlist", "URL") == ["yt-dlp", "--cookies-from-browser", "edge", "--no-playlist", "URL"]
-        c.CFG["cookies_from_browser"], c.CFG["cookies_file"] = "", "cookies.txt"
+        c.CFG["cookies_from_browser"], c.CFG["cookies_file"] = "", "definitely-missing-cookies.txt"
         # Missing cookies.txt must not be passed to yt-dlp
         assert c.yt_dlp_cmd("--no-playlist", "URL") == ["yt-dlp", "--no-playlist", "URL"]
         ck = tmp / "cookies.txt"
@@ -112,6 +112,56 @@ try:
             c.CFG.pop("encoder", None)
         else:
             c.CFG["encoder"] = orig_enc
+
+    # Fetch tuning: parallel fragments, AVC1 preference, fast intermediate encode
+    orig_fetch = c.CFG.get("fetch")
+    try:
+        c.CFG["fetch"] = {"concurrent_fragments": 3, "retries": 2, "prefer_avc": True,
+                          "preset": "ultrafast", "crf": 16}
+        dl = c.download_args()
+        assert "--concurrent-fragments" in dl and "3" in dl and "--retries" in dl
+        assert "vcodec^=avc1" in c.video_format(720)
+        c.CFG["fetch"]["prefer_avc"] = False
+        assert "vcodec^=avc1" not in c.video_format(720)
+        c.CFG["encoder"] = "libx264"
+        assert c.cut_encode_args().startswith("-c:v libx264 -preset ultrafast")
+    finally:
+        if orig_fetch is None:
+            c.CFG.pop("fetch", None)
+        else:
+            c.CFG["fetch"] = orig_fetch
+        c.CFG["encoder"] = orig_enc
+
+    # Original-language subtitle file preferred over translated tracks
+    (tmp / "subs.en.json3").write_text("{}", encoding="utf-8")
+    (tmp / "subs.hi-orig.json3").write_text("{}", encoding="utf-8")
+    assert c.pick_sub_file(sorted(tmp.glob("subs*.json3"))).name == "subs.hi-orig.json3"
+
+    # Missing framing.py dependencies must degrade to static crop, not kill the render
+    from types import SimpleNamespace as NS2
+    c._framing_disabled = True
+    try:
+        with c.db() as con:
+            clip = con.execute("SELECT * FROM clips WHERE id=1").fetchone()
+        plan = c.plan_framing(media, 0.0, clip, "cap.ass")
+        assert "crop=" in plan["filter_complex"] and plan["extra_inputs"] == []
+    finally:
+        c._framing_disabled = False
+
+    # whisper beam knob: 1 => greedy decode flags, 0 => whisper defaults
+    orig_beam = c.CFG.get("whisper_beam")
+    try:
+        c.CFG["whisper_beam"] = 1
+        wa = c.whisper_args()
+        assert "-bs" in wa and wa[wa.index("-bs") + 1] == "1"
+        assert "-t" in wa and wa[wa.index("-t") + 1] == str(c.CFG["threads"])
+        c.CFG["whisper_beam"] = 0
+        assert "-bs" not in c.whisper_args()
+    finally:
+        if orig_beam is None:
+            c.CFG.pop("whisper_beam", None)
+        else:
+            c.CFG["whisper_beam"] = orig_beam
     print("ALL CHECKS PASSED")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

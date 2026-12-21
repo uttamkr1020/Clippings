@@ -1,16 +1,19 @@
-# Clipper (Windows, i5-10300H, 16 GB RAM, GTX 1650 4 GB)
+# Clipper (Windows, i3-9100F, 8 GB RAM, GT 710 2 GB)
 
 ## Setup (PowerShell)
     winget install Python.Python.3.12
     winget install yt-dlp.yt-dlp
     winget install DenoLand.Deno       # yt-dlp needs a JS runtime for YouTube
     winget install Gyan.FFmpeg         # check: ffmpeg -filters | findstr " ass "
+    python -m pip install numpy opencv-python-headless   # for standard/podcast/gaming framing
     python test_clipper.py             # offline self-test
     $env:GEMINI_API_KEY = "..."        # only for pick --api
 
+Framing degrades to static crop automatically if `framing.py`/OpenCV is unavailable.
+
 ## Posted video
-    python clipper.py add "URL"
-    python clipper.py subs 1
+    python clipper.py add "URL"          # re-adding refreshes title/duration
+    python clipper.py subs 1             # if HTTP 429: python clipper.py transcribe 1
     python clipper.py pick 1 --api       # or without --api: writes prompt files for the agent
     python clipper.py pick 1 --load picks1.json
     python clipper.py render             # fetches only the chosen sections, one at a time
@@ -43,8 +46,12 @@ Look in YouTube Studio, then `resolve <clip> --youtube-id ID` or `resolve <clip>
 content_mode: "standard" (face-aware dynamic 9:16 crop), "podcast" (stacked two-speaker with single-speaker fallback), "gaming" (gameplay + face-aware webcam PiP), or "static" (legacy fixed crop/blur).
 Override per render: `python clipper.py render --mode podcast`, or `--mode gaming --webcam cam.mp4 --sync-offset auto`.
 frame_mode: "crop" (fastest; set crop_x 0 = left, 0.5 = centre, 1 = right) or "blur" (whole frame; fast with NVENC) when using static fallback.
-encoder: "auto" (uses h264_nvenc on GTX 1650, falls back to libx264), "h264_nvenc", or "libx264".
-threads: 6 (for 4C/8T CPU filters and libx264 fallback).
+encoder: "auto" (probes h264_nvenc, falls back to libx264 on GT 710), "h264_nvenc", or "libx264".
+threads: 4 (matches the 4C/4T i3-9100F; also used by whisper.cpp).
+fetch: concurrent_fragments 4 + retries 5 for YouTube; prefer_avc picks H.264 sections; preset/crf 16 control the fast intermediate cut encode.
+framing.sample_fps 2.0 and framing.analysis_width 480 keep YuNet face detection cheap on 4 CPU cores.
+whisper_beam 1 uses greedy whisper.cpp decoding (much faster on 4 cores); 0 restores the default beam search.
+`transcribe <id>` works for URL sources too: it downloads audio once (or reuses `work/src<id>/audio.wav`) before running whisper.cpp.
 
 ## Known limits
 - Live segments are cut independently: a moment spanning two segments is missed.

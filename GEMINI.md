@@ -1,6 +1,6 @@
 # Antigravity Workspace Instructions -- Clipper Pipeline
 
-You are operating in a **Windows laptop workspace** (**Intel Core i5-10300H @ 2.50 GHz 4C/8T, 16 GB DDR4-2666 dual-channel RAM, 512 GB Gen 3 NVMe SSD, NVIDIA GeForce GTX 1650 4 GB GDDR6 50W**).
+You are operating in a **Windows laptop workspace** (**Intel Core i3-9100F @ 3.60 GHz 4C/4T, 8 GB DDR4 RAM, 512 GB SSD, NVIDIA GeForce GT 710 2 GB**). NVENC is unavailable on the GT 710, so `encoder: "auto"` correctly falls back to `libx264`.
 
 ## Mandatory Operating Rules
 1. **Read Project Rules First:** Always obey `clipper/AGENTS.md` and check `.recall/MEMORY.md` + `clipper/style.md` before planning or picking clips.

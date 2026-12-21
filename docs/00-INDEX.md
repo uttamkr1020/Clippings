@@ -4,10 +4,10 @@ Complete documentation and starter workspace for the low-RAM Windows video clipp
 
 ## Hardware & Runtime Baseline
 - **OS:** Windows 10/11 (native execution, no Docker Desktop / WSL2 containers)
-- **CPU:** Intel Core i5-10300H @ 2.50 GHz (4 cores / 8 threads, Intel UHD 630 Quick Sync)
-- **RAM:** 16 GB DDR4-2666 Dual Channel (single-heavy-job execution via `heavy.lock`, `threads: 6`)
-- **Storage:** 512 GB Gen 3 NVMe SSD (`min_free_gb: 10`)
-- **GPU:** NVIDIA GeForce GTX 1650 4 GB GDDR6 Mobile (50W, `h264_nvenc -preset p4 -rc vbr -cq 21` with `libx264` fallback)
+- **CPU:** Intel Core i3-9100F @ 3.60 GHz (4 cores / 4 threads)
+- **RAM:** 8 GB DDR4 (single-heavy-job execution via `heavy.lock`, `threads: 4`)
+- **Storage:** 512 GB SSD (`min_free_gb: 10`)
+- **GPU:** NVIDIA GeForce GT 710 2 GB (no usable NVENC; `libx264` fallback)
 
 ## Document Map
 1. **[01-PRD.md](01-PRD.md)** -- Product Requirements Document: goals, non-goals, user stories, functional/non-functional requirements, and acceptance criteria.

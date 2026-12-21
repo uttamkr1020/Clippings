@@ -171,6 +171,7 @@ def sample_video_faces(
     conf_thresh: float = 0.55,
     detector: Optional[object] = None,
     roi: Optional[tuple[int, int, int, int]] = None,
+    analysis_width: int = 640,
 ) -> tuple[int, int, float, list[list[FaceObs]]]:
     """Sample frames across [offset_s, offset_s + duration_s] and detect faces.
 
@@ -184,7 +185,7 @@ def sample_video_faces(
         src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        det = detector or YuNetDetector(conf_thresh=conf_thresh)
+        det = detector or YuNetDetector(conf_thresh=conf_thresh, analysis_width=analysis_width)
         step_s = 1.0 / max(0.5, sample_fps)
         t_rel = 0.0
         prev_gray = None
@@ -474,6 +475,7 @@ def plan_standard(
         src_w, src_h, _, obs_samples = sample_video_faces(
             video_path, offset_s, duration_s, sample_fps=sample_fps,
             conf_thresh=float(fcfg.get("min_confidence", 0.55)),
+            analysis_width=int(fcfg.get("analysis_width", 640)),
         )
     else:
         src_w, src_h, _, obs_samples = samples
@@ -554,6 +556,7 @@ def plan_podcast(
         src_w, src_h, _, obs_samples = sample_video_faces(
             video_path, offset_s, duration_s, sample_fps=sample_fps,
             conf_thresh=float(fcfg.get("min_confidence", 0.55)),
+            analysis_width=int(fcfg.get("analysis_width", 640)),
         )
     else:
         src_w, src_h, _, obs_samples = samples
@@ -841,6 +844,7 @@ def plan_gaming(
         wb_w, wb_h, _, wb_samples = sample_video_faces(
             wb_path, max(0.0, offset_s - sync_offset_s), duration_s, sample_fps=sample_fps,
             conf_thresh=float(fcfg.get("min_confidence", 0.55)),
+            analysis_width=int(fcfg.get("analysis_width", 640)),
         )
         wb_tracks = track_faces(wb_samples, wb_w, wb_h, max_gap_s=float(fcfg.get("max_missing_s", 1.5)))
         wb_primary = select_primary_track(wb_tracks, wb_w, wb_h)
@@ -865,6 +869,7 @@ def plan_gaming(
         _, _, _, full_samples = sample_video_faces(
             video_path, offset_s, duration_s, sample_fps=sample_fps,
             conf_thresh=float(fcfg.get("min_confidence", 0.55)),
+            analysis_width=int(fcfg.get("analysis_width", 640)),
         )
         full_tracks = track_faces(full_samples, src_w, src_h, max_gap_s=float(fcfg.get("max_missing_s", 1.5)))
         # Prefer faces located in outer quadrants (typical OBS webcam placement)

@@ -4,7 +4,7 @@
 1. **Single-Process, Zero-Daemon Design:** No background web servers, message brokers, or Docker containers consume idle RAM on your 8 GB Windows system. State persists on disk in SQLite (`clips.db`) and Markdown (`.recall/`).
 2. **Hardware-Matched Execution:**
    - **Network/IO Bound (`yt-dlp`):** Downloads metadata/subtitles first; fetches video only for approved candidate time windows (`--download-sections`).
-   - **Compute Bound (`ffmpeg` / `whisper.cpp`):** Serialized behind an OS file lock (`heavy.lock` via `msvcrt.locking`), using `h264_nvenc` on GTX 1650 (`encoder: "auto"`) and `threads: 6` at `BELOW_NORMAL_PRIORITY_CLASS`.
+   - **Compute Bound (`ffmpeg` / `whisper.cpp`):** Serialized behind an OS file lock (`heavy.lock` via `msvcrt.locking`), using `libx264` (`encoder: "auto"` falls back on the GT 710) with `threads: 4` at `BELOW_NORMAL_PRIORITY_CLASS`.
    - **Reasoning Bound (LLM Picking):** Executed either inside Antigravity IDE/CLI (using Gemini Pro) or via lightweight HTTPS REST calls (`urllib.request`).
 3. **Defense-in-Depth Security & Safety:**
    - **Prompt Injection Isolation:** Video transcripts, titles, and chat logs are wrapped in `<transcript>` tags with explicit system instructions to ignore directives inside video text.
